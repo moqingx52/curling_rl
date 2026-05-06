@@ -1,0 +1,16 @@
+# Short PPO run for CurlingMiniEnv (tee-shaping reward). Env settings live in env_config_path.
+
+env_config_path: "configs/env_default.yaml"
+
+ppo:
+  total_timesteps: 12000
+  n_steps: 256
+  batch_size: 64
+  learning_rate: 0.0003
+  n_epochs: 4
+  gamma: 0.99
+  verbose: 1
+
+eval:
+  episodes: 80
+  seed: 42

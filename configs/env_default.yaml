@@ -1,0 +1,48 @@
+# Default settings for CurlingMiniEnv
+
+loader:
+  # Absolute path preferred; if empty, uses env DIGITALCURLING_PLUGIN_LOADER or
+  # default relative to curling_rl package parent.
+  library_path: ""
+
+simulator:
+  plugin_name: "fcv1"
+  json: '{"type":"fcv1","seconds_per_frame":0.02}'
+  sheet_width: 4.75
+
+player:
+  plugin_name: "identical"
+  json: null
+
+env:
+  # Realistic sheet-space defaults (meters), aligned with tactical API conventions.
+  # x center line ~= 2.375, tee y ~= 4.88, delivery/release line y ~= 10.61.
+  delivery_position: [2.375, 10.61]
+  tee_position: [2.375, 4.88]
+  # House rings from center outward: button, 2ft, 4ft, 6ft.
+  house_radii: [0.15, 0.61, 1.22, 1.83]
+  max_episode_steps: 1
+  action_velocity_low: 0.1
+  action_velocity_high: 3.5
+  action_angular_velocity_low: -8.0
+  action_angular_velocity_high: 8.0
+  # Must include bearing from delivery_position toward tee_position.
+  # For default positions this is approximately -pi/2.
+  action_angle_low: -1.58
+  action_angle_high: 1.58
+
+reward:
+  tee_weight: 1.0
+  velocity_penalty: 0.01
+  # Only stones in the house are valid scorers.
+  outside_house_penalty: 0.5
+
+# Rule-based robot (curling_rl.robot.TeeGreedyPolicy); optional section.
+robot:
+  tee_greedy:
+    # If null, use midpoint of env action_velocity_low/high.
+    # 2.7 is a practical default from tactical scripts for draw-like shots.
+    fixed_speed: 2.7
+    angular_velocity: 0.0
+    # Small rad std for "dumb" scatter; 0 = deterministic aim.
+    angle_jitter_std: 0.0
