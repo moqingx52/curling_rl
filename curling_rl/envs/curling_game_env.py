@@ -35,6 +35,8 @@ class CurlingGameEnv(gym.Env):
     """One-end environment with 16 alternating shots and optional built-in opponent."""
 
     metadata = {"render_modes": []}
+    _DC_TEE_Y = 38.405
+    _DC_HACK_Y = 42.063
 
     def __init__(
         self,
@@ -67,6 +69,13 @@ class CurlingGameEnv(gym.Env):
         env = cfg["env"]
         self._delivery = (float(env["delivery_position"][0]), float(env["delivery_position"][1]))
         self._tee = (float(env["tee_position"][0]), float(env["tee_position"][1]))
+        self._sim_tee_y = float(env.get("sim_tee_y", self._DC_TEE_Y))
+        self._sim_delivery_y = float(env.get("sim_delivery_y", self._DC_HACK_Y))
+        world_y_span = self._delivery[1] - self._tee[1]
+        if abs(world_y_span) < 1e-9:
+            raise ValueError("env.delivery_position.y and env.tee_position.y must differ.")
+        self._sim_y_scale = (self._sim_delivery_y - self._sim_tee_y) / world_y_span
+        self._sim_y_bias = self._sim_tee_y - self._sim_y_scale * self._tee[1]
         self._house_radii = tuple(float(x) for x in env.get("house_radii", [0.15, 0.61, 1.22, 1.83]))
         self._max_episode_steps = int(env.get("max_episode_steps", 16))
         self._hammer_team = int(env.get("hammer_team", 1))
@@ -118,8 +127,8 @@ class CurlingGameEnv(gym.Env):
         self._session.setup_player(self._player_plugin, self._player_json)
 
     def _to_sim_pos(self, x: float, y: float) -> tuple[float, float]:
-        # fcv1 uses centerline x=0 but keeps y in shot-origin coordinates.
-        return x - self._tee[0], y
+        # Map world y to simulator y with tee/delivery anchor alignment.
+        return x - self._tee[0], self._sim_y_scale * y + self._sim_y_bias
 
     def _to_world_stones(self, stones: StoneCoordinate) -> StoneCoordinate:
         out = StoneCoordinate()
@@ -131,10 +140,10 @@ class CurlingGameEnv(gym.Env):
                 out.stones[i] = dst
                 continue
             dst.position.x = src.position.x + self._tee[0]
-            dst.position.y = src.position.y
+            dst.position.y = (src.position.y - self._sim_y_bias) / self._sim_y_scale
             dst.angle = src.angle
             dst.translational_velocity.x = src.translational_velocity.x
-            dst.translational_velocity.y = src.translational_velocity.y
+            dst.translational_velocity.y = src.translational_velocity.y / self._sim_y_scale
             dst.angular_velocity = src.angular_velocity
             out.stones[i] = dst
         return out
@@ -152,7 +161,7 @@ class CurlingGameEnv(gym.Env):
             dst.position.y = dy
             dst.angle = src.angle
             dst.translational_velocity.x = src.translational_velocity.x
-            dst.translational_velocity.y = src.translational_velocity.y
+            dst.translational_velocity.y = src.translational_velocity.y * self._sim_y_scale
             dst.angular_velocity = src.angular_velocity
             out.stones[i] = dst
         return out

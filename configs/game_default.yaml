@@ -15,6 +15,8 @@ player:
 env:
   delivery_position: [2.375, 10.61]
   tee_position: [2.375, 4.88]
+  sim_tee_y: 38.405
+  sim_delivery_y: 42.063
   house_radii: [0.15, 0.61, 1.22, 1.83]
   max_episode_steps: 16
   hammer_team: 1
@@ -24,10 +26,17 @@ env:
   action_angular_velocity_high: 8.0
   action_angle_low: -1.58
   action_angle_high: 1.58
+  api_velocity_scale: 0.52
 
 reward:
   name: "game_baseline"
   tee_weight: 1.0
   velocity_penalty: 0.01
   terminal_outcome_weight: 1.0
+
+robot:
+  tee_greedy:
+    fixed_speed: 1.4
+    angular_velocity: 0.0
+    angle_jitter_std: 0.0
 

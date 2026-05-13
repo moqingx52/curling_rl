@@ -19,6 +19,10 @@ env:
   # x center line ~= 2.375, tee y ~= 4.88, delivery/release line y ~= 10.61.
   delivery_position: [2.375, 10.61]
   tee_position: [2.375, 4.88]
+  # FCV1 internal tee-line y in DigitalCurling coordinates.
+  sim_tee_y: 38.405
+  # FCV1 internal hack/release y in DigitalCurling coordinates.
+  sim_delivery_y: 42.063
   # House rings from center outward: button, 2ft, 4ft, 6ft.
   house_radii: [0.15, 0.61, 1.22, 1.83]
   max_episode_steps: 1
@@ -30,6 +34,7 @@ env:
   # For default positions this is approximately -pi/2.
   action_angle_low: -1.58
   action_angle_high: 1.58
+  api_velocity_scale: 0.52
 
 reward:
   tee_weight: 1.0
@@ -41,8 +46,8 @@ reward:
 robot:
   tee_greedy:
     # If null, use midpoint of env action_velocity_low/high.
-    # 2.7 is a practical default from tactical scripts for draw-like shots.
-    fixed_speed: 2.7
+    # 1.4 is calibrated for this world<->sim y alignment.
+    fixed_speed: 1.4
     angular_velocity: 0.0
     # Small rad std for "dumb" scatter; 0 = deterministic aim.
     angle_jitter_std: 0.0

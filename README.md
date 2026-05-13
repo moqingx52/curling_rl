@@ -186,15 +186,18 @@ python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml
 
 `export DIGITALCURLING_PLUGIN_LOADER=/path/to/libdigitalcurling_plugin_loader.so`
 
-**说明：** 默认值已映射到真实赛道坐标（`delivery=[2.375,10.61]`，`tee=[2.375,4.88]`）。`action_angle_low` / `action_angle_high` 须覆盖从出手点到 tee 的几何方位角（默认接近 `-pi/2` 弧度）。
+**说明：** 默认值已映射到真实赛道坐标（`delivery=[2.375,10.61]`，`tee=[2.375,4.88]`），并通过 `env.sim_tee_y` + `env.sim_delivery_y`（默认 `38.405`/`42.063`）做 world<->sim 的 Y 仿射对齐。`action_angle_low` / `action_angle_high` 须覆盖从出手点到 tee 的几何方位角（默认接近 `-pi/2` 弧度）。
 
 ### `configs/env_default.yaml` 关键字段
 
 - `env.delivery_position`：世界坐标下的出手/起点。
 - `env.tee_position`：世界坐标下大本营中心。
+- `env.sim_tee_y`：模拟器坐标系中的 tee y（Y 仿射锚点 1）。
+- `env.sim_delivery_y`：模拟器坐标系中的 delivery/hack y（Y 仿射锚点 2）。
+- `env.api_velocity_scale`：对 API/规则策略输出速度的统一缩放（默认 `0.52`）。
 - `env.house_radii`：`[圆心, 2 英尺, 4 英尺, 6 英尺]` 半径（米）。
 - `reward.outside_house_penalty`：最终石子落在 6 英尺外时的惩罚。
-- `robot.tee_greedy.fixed_speed`：朴素机器人基线的固定出手速度（默认 `2.7`）。
+- `robot.tee_greedy.fixed_speed`：朴素机器人基线的固定出手速度（默认 `1.4`）。
 
 ---
 
@@ -401,12 +404,15 @@ See [configs/env_default.yaml](configs/env_default.yaml). Optional `robot.tee_gr
 
 `export DIGITALCURLING_PLUGIN_LOADER=/path/to/libdigitalcurling_plugin_loader.so`
 
-**Note:** defaults are now mapped to realistic sheet coordinates (`delivery=[2.375,10.61]`, `tee=[2.375,4.88]`). `action_angle_low` / `action_angle_high` must include the geometric bearing from delivery to tee (default is near `-pi/2` rad).
+**Note:** defaults are mapped to realistic sheet coordinates (`delivery=[2.375,10.61]`, `tee=[2.375,4.88]`) and aligned to simulator y with `env.sim_tee_y` + `env.sim_delivery_y` (default `38.405` / `42.063`) via an affine transform. `action_angle_low` / `action_angle_high` must include the geometric bearing from delivery to tee (default is near `-pi/2` rad).
 
 ### Key fields in `configs/env_default.yaml`
 
 - `env.delivery_position`: release/start point in world coordinates.
 - `env.tee_position`: house center in world coordinates.
+- `env.sim_tee_y`: tee y in simulator coordinates (affine anchor 1).
+- `env.sim_delivery_y`: delivery/hack y in simulator coordinates (affine anchor 2).
+- `env.api_velocity_scale`: global velocity scale for API/rule outputs (`0.52` by default).
 - `env.house_radii`: `[button, 2ft, 4ft, 6ft]` radii in meters.
 - `reward.outside_house_penalty`: penalty applied when final stone is outside 6ft.
-- `robot.tee_greedy.fixed_speed`: fixed release speed for dumb robot baseline (`2.7` by default).
+- `robot.tee_greedy.fixed_speed`: fixed release speed for dumb robot baseline (`1.4` by default).

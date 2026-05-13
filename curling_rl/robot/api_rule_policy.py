@@ -32,6 +32,9 @@ class APIRulePolicy(Policy):
         self._delivery = (float(env["delivery_position"][0]), float(env["delivery_position"][1]))
         self._tee = (float(env["tee_position"][0]), float(env["tee_position"][1]))
         self._house_radius = float(env.get("house_radii", [0.15, 0.61, 1.22, 1.83])[-1])
+        self._v_low = float(env["action_velocity_low"])
+        self._v_high = float(env["action_velocity_high"])
+        self._velocity_scale = float(env.get("api_velocity_scale", 1.0))
         self._fallback_name = strategy_fallback
         self._rng = np.random.default_rng()
 
@@ -109,6 +112,11 @@ class APIRulePolicy(Policy):
     def _fallback_bestshot(self) -> BestShot:
         return BestShot(v0=2.7, h0=0.0, w0=0.0)
 
+    def _to_scaled_action(self, shot: BestShot) -> np.ndarray:
+        action = self._adapter.bestshot_to_env_action(shot)
+        action[0] = float(np.clip(float(action[0]) * self._velocity_scale, self._v_low, self._v_high))
+        return action
+
     def act(self, obs: np.ndarray, info: dict[str, Any]) -> np.ndarray:
         shot_num = int(info.get("shot_num", 0))
         is_init = int(info.get("is_init", int(shot_num == 0)))
@@ -123,6 +131,6 @@ class APIRulePolicy(Policy):
                 continue
             if shot is None:
                 continue
-            return self._adapter.bestshot_to_env_action(shot)
-        return self._adapter.bestshot_to_env_action(self._fallback_bestshot())
+            return self._to_scaled_action(shot)
+        return self._to_scaled_action(self._fallback_bestshot())
 
