@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,11 @@ class MatchEvalSummary:
     mean_score_diff: float
     mean_return: float
     terminal_rate: float
+    scoring_reason_counts: dict[str, int] = field(default_factory=dict)
+    scoring_debug_last: dict[str, Any] | None = None
+    learner_wins: int = 0
+    learner_losses: int = 0
+    learner_ties: int = 0
 
 
 def evaluate_matches(
@@ -39,7 +45,11 @@ def evaluate_matches(
     returns: list[float] = []
     diffs: list[float] = []
     wins = 0
+    losses = 0
+    ties = 0
     terminals = 0
+    reason_counter: Counter[str] = Counter()
+    last_debug: dict[str, Any] | None = None
 
     for ep in range(episodes):
         learner_policy.reset(seed=seed + ep)
@@ -50,9 +60,10 @@ def evaluate_matches(
             learner_team=learner_team,
         )
         try:
-            obs, info = env.reset(seed=seed + ep)
+            obs, reset_info = env.reset(seed=seed + ep)
             done = False
-            ep_ret = float(info.get("auto_reward", 0.0))
+            ep_ret = float(reset_info.get("auto_reward", 0.0))
+            step_info: dict[str, Any] = {}
             while not done:
                 flat = _flatten_stones(obs)
                 learner_info: dict[str, Any] = {
@@ -79,12 +90,23 @@ def evaluate_matches(
             returns.append(ep_ret)
             if done:
                 terminals += 1
+            if not step_info and reset_info.get("reset_terminal"):
+                step_info = {k: v for k, v in reset_info.items() if k != "auto_shots"}
             score_diff = float(step_info.get("score_diff_team0", 0.0))
             if learner_team == 1:
                 score_diff = -score_diff
             diffs.append(score_diff)
             if score_diff > 0:
                 wins += 1
+            elif score_diff < 0:
+                losses += 1
+            else:
+                ties += 1
+            dbg = step_info.get("scoring_debug")
+            if isinstance(dbg, dict):
+                last_debug = dbg
+                reason = str(dbg.get("reason", "unknown"))
+                reason_counter[reason] += 1
         finally:
             env.close()
 
@@ -96,5 +118,10 @@ def evaluate_matches(
         mean_score_diff=float(arr_d.mean()),
         mean_return=float(arr_r.mean()),
         terminal_rate=float(terminals / max(1, episodes)),
+        scoring_reason_counts=dict(reason_counter),
+        scoring_debug_last=last_debug,
+        learner_wins=wins,
+        learner_losses=losses,
+        learner_ties=ties,
     )
 

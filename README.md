@@ -95,6 +95,15 @@ python scripts/train_ppo_baseline.py
 
 - **`TeeGreedyPolicy`**（[`curling_rl/curling_rl/robot/tee_greedy.py`](curling_rl/curling_rl/robot/tee_greedy.py)）：零训练的「朴素」机器人——从 `delivery_position` 指向 `tee_position` 的固定速度（速度上下限中点或 `robot.tee_greedy.fixed_speed`），`omega` 来自配置，可选 `angle_jitter_std`。使用与环境相同的 YAML，几何保持一致。
 
+- **`DemoRobotPolicy`**（[`curling_rl/curling_rl/robot/demo_robot_policy.py`](curling_rl/curling_rl/robot/demo_robot_policy.py)）：由 [`demo_robot/main.py`](curling_rl/demo_robot/main.py) 中 `get_bestshot` 抽出的无 Socket 版本，用于 `CurlingGameEnv` 与 `APIRulePolicy` 等对打验证。
+
+```bash
+cd curling_rl
+export DIGITALCURLING_PLUGIN_LOADER="$(pwd)/../DigitalCurling/build/linux-bundle/src/plugin-loader/libdigitalcurling_plugin_loader.so"
+python scripts/verify_demo_robot_game.py --config configs/game_default.yaml --episodes 20 --learner demo
+python scripts/verify_demo_vs_ppo.py --ppo-model artifacts/phase1_ppo_api.zip --learner demo --episodes 30
+```
+
 **评估指标**（每局结束后，来自 `info["reward_components"]["distance_to_tee"]`）：
 
 - **主指标**：停石到 tee 的距离均值与 p90（米）；越小越好。
@@ -156,10 +165,16 @@ python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml
 | 步骤 | 命令 |
 |------|------|
 | 跑满一局（冒烟） | `python scripts/smoke_game_rollout.py --config configs/game_default.yaml` |
+| ASCII 冰面可视化（诊断平局/站位） | `python scripts/viz_game_ascii.py --config configs/game_default.yaml --learner tee_greedy` |
 | 基线对比（Random / TeeGreedy / API vs API） | `python scripts/eval_game_policies.py --config configs/game_default.yaml --episodes 50` |
+| Demo 简单策略 vs API | `python scripts/verify_demo_robot_game.py --config configs/game_default.yaml --episodes 20 --learner demo` |
+| **Demo vs 已训 PPO** | `python scripts/verify_demo_vs_ppo.py --ppo-model artifacts/phase1_ppo_api.zip --learner demo --episodes 30` |
+| **单元测试：PPO vs Demo 百局** | `pip install -e ".[train]"` 后：`python -m unittest tests.test_ppo_vs_demo_league -v`（缺 zip 或 loader 会自动 skip；可用 `PPO_VS_DEMO_EPISODES=10` 快速试） |
 | **开始 PPO 训练** | `python scripts/train_phase1_vs_api.py --config configs/train_phase1_vs_api.yaml` |
 
 训练脚本内部使用 [`FlattenGameObservation`](curling_rl/curling_rl/envs/wrappers.py) 将 `{"stones","context"}` 压平后交给 SB3。常用可调项见 [`configs/train_phase1_vs_api.yaml`](configs/train_phase1_vs_api.yaml)：`env_config_path`（默认 [`configs/game_default.yaml`](configs/game_default.yaml)）、`ppo.total_timesteps`、`eval.episodes`；可选 `eval.rollout_log_path` 输出每投 JSONL。默认模型保存路径为 `artifacts/phase1_ppo_api.zip`，可用 `python scripts/train_phase1_vs_api.py --save /path/to/model.zip` 覆盖。
+
+**局末计分诊断**：当 `terminated=True` 时，最后一投的 `info["scoring_debug"]` 会给出 `reason`（如 `no_stones_in_house`、`tie_nearest_stone`、`team0_nearest_wins` 等）、双方营内球数、最近球到 tee 的距离等；`evaluate_matches` 返回的 `MatchEvalSummary.scoring_reason_counts` 汇总各局原因，`scoring_debug_last` 为最后一局的明细。用于解释 `win_rate` / `mean_score_diff` 与 shaping 回报不一致的情况。
 
 ### 4. 调大实验规模时
 
@@ -294,6 +309,15 @@ The environment was refactored to align with real curling sheet semantics while 
 Rule-based and (later) learned strategies live under [`curling_rl/curling_rl/robot/`](curling_rl/curling_rl/robot/).
 
 - **`TeeGreedyPolicy`** ([`curling_rl/curling_rl/robot/tee_greedy.py`](curling_rl/curling_rl/robot/tee_greedy.py)): zero-training “dumb” robot — aims from `delivery_position` toward `tee_position` with fixed speed (midpoint of velocity bounds or `robot.tee_greedy.fixed_speed`), `omega` from config, optional `angle_jitter_std`. Uses the same YAML as the env so geometry stays consistent.
+- **`DemoRobotPolicy`** ([`curling_rl/curling_rl/robot/demo_robot_policy.py`](curling_rl/curling_rl/robot/demo_robot_policy.py)): socket-free port of `get_bestshot` from [`demo_robot/main.py`](curling_rl/demo_robot/main.py) for `CurlingGameEnv` matchups vs `APIRulePolicy` / PPO.
+
+```bash
+python scripts/verify_demo_robot_game.py --config configs/game_default.yaml --episodes 20 --learner demo
+# 与 train_phase1_vs_api 保存的 PPO 对打（默认 artifacts/phase1_ppo_api.zip）
+python scripts/verify_demo_vs_ppo.py --learner demo --episodes 30
+python scripts/verify_demo_vs_ppo.py --learner ppo --episodes 30
+```
+
 - **`APIRulePolicy`** ([`curling_rl/curling_rl/robot/api_rule_policy.py`](curling_rl/curling_rl/robot/api_rule_policy.py)): tactical API-based priority policy (`double_hit_*`, `take_out`, `freeze`, `defense`, `occupy`, fallback `middle_in_center`) for fixed-opponent training and league eval.
 
 **Evaluation metrics** (after each episode, from `info["reward_components"]["distance_to_tee"]`):
@@ -358,9 +382,14 @@ The env auto-plays opponent turns inside `step` so PPO only ever chooses the lea
 |------|---------|
 | Smoke one full end | `python scripts/smoke_game_rollout.py --config configs/game_default.yaml` |
 | Baseline league (Random / TeeGreedy / API vs API) | `python scripts/eval_game_policies.py --config configs/game_default.yaml --episodes 50` |
+| Demo simple policy vs API | `python scripts/verify_demo_robot_game.py --config configs/game_default.yaml --episodes 20 --learner demo` |
+| **Demo vs trained PPO** | `python scripts/verify_demo_vs_ppo.py --ppo-model artifacts/phase1_ppo_api.zip --learner demo --episodes 30` |
+| **Unit test: PPO vs Demo (100 ends)** | After `pip install -e ".[train]"`: `python -m unittest tests.test_ppo_vs_demo_league -v` (skips if zip/loader missing; set `PPO_VS_DEMO_EPISODES=10` for a quick run) |
 | **Start PPO training** | `python scripts/train_phase1_vs_api.py --config configs/train_phase1_vs_api.yaml` |
 
 `train_phase1_vs_api.py` wraps the env with [`FlattenGameObservation`](curling_rl/curling_rl/envs/wrappers.py) for SB3. Tune [`configs/train_phase1_vs_api.yaml`](configs/train_phase1_vs_api.yaml): `env_config_path` (default [`configs/game_default.yaml`](configs/game_default.yaml)), `ppo.total_timesteps`, `eval.episodes`; optional `eval.rollout_log_path` for JSONL per shot. Default checkpoint path is `artifacts/phase1_ppo_api.zip` (override with `--save /path/to/model.zip`).
+
+**End scoring debug**: on the terminal step, `info["scoring_debug"]` includes `reason` (e.g. `no_stones_in_house`, `tie_nearest_stone`, `team0_nearest_wins`), in-house counts, and closest-stone distances to the tee. `evaluate_matches` fills `MatchEvalSummary.scoring_reason_counts` across episodes and `scoring_debug_last` for the final episode—useful when `win_rate` stays at 0 while returns stay positive.
 
 ### 4. Scaling up
 

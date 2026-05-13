@@ -8,7 +8,6 @@ import os
 import sys
 from pathlib import Path
 
-import numpy as np
 import yaml
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -31,23 +30,7 @@ os.environ.setdefault(
 from curling_rl.envs import CurlingGameEnv, FlattenGameObservation
 from curling_rl.evaluation.evaluate_match import evaluate_matches
 from curling_rl.evaluation.rollout_logger import RolloutLogger
-from curling_rl.robot import APIRulePolicy, Policy
-
-
-class SB3PolicyAdapter(Policy):
-    def __init__(self, model) -> None:
-        self._model = model
-
-    def reset(self, *, seed: int | None = None) -> None:
-        del seed
-
-    def act(self, obs: np.ndarray, info: dict) -> np.ndarray:
-        x = np.asarray(obs, dtype=np.float32).reshape(-1)
-        context = np.asarray(info.get("context", []), dtype=np.float32).reshape(-1)
-        if context.size > 0:
-            x = np.concatenate([x, context], axis=0).astype(np.float32)
-        a, _ = self._model.predict(x, deterministic=True)
-        return np.asarray(a, dtype=np.float32).reshape(-1)
+from curling_rl.robot import APIRulePolicy, SB3GamePolicy
 
 
 def main() -> None:
@@ -97,7 +80,7 @@ def main() -> None:
     model.save(str(args.save))
     print(f"saved_model={args.save}")
 
-    learner = SB3PolicyAdapter(model)
+    learner = SB3GamePolicy(model)
     opponent = APIRulePolicy(env_yaml)
     log_path = eval_cfg.get("rollout_log_path")
     logger = RolloutLogger(_ROOT / log_path) if log_path else None
@@ -111,9 +94,13 @@ def main() -> None:
         logger=logger,
     )
     print(
-        f"eval episodes={summary.episodes} win_rate={summary.win_rate:.3f} "
-        f"mean_score_diff={summary.mean_score_diff:.3f} mean_return={summary.mean_return:.3f}"
+        f"eval episodes={summary.episodes} learner W/L/T={summary.learner_wins}/{summary.learner_losses}/{summary.learner_ties} "
+        f"win_rate={summary.win_rate:.3f} "
+        f"mean_score_diff={summary.mean_score_diff:.3f} mean_return={summary.mean_return:.3f} "
+        f"scoring_reason_counts={summary.scoring_reason_counts}"
     )
+    if summary.scoring_debug_last:
+        print(f"scoring_debug_last={summary.scoring_debug_last}")
 
 
 if __name__ == "__main__":

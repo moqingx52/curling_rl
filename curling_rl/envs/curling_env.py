@@ -101,16 +101,19 @@ class CurlingMiniEnv(gym.Env):
         self._session.setup_player(self._player_plugin, self._player_json)
 
     def _to_sim_pos(self, x: float, y: float) -> tuple[float, float]:
-        # Keep external config in real-sheet coordinates while simulator runs in tee-centered frame.
-        return x - self._tee[0], y - self._tee[1]
+        # fcv1 uses centerline x=0 while keeping y in shot-origin coordinates.
+        return x - self._tee[0], y
 
     def _to_world_stones(self, stones: StoneCoordinate) -> StoneCoordinate:
         out = StoneCoordinate()
         for i in range(16):
             src = stones.stones[i]
             dst = StoneSlot()
+            if self._is_empty_slot(src):
+                out.stones[i] = dst
+                continue
             dst.position.x = src.position.x + self._tee[0]
-            dst.position.y = src.position.y + self._tee[1]
+            dst.position.y = src.position.y
             dst.angle = src.angle
             dst.translational_velocity.x = src.translational_velocity.x
             dst.translational_velocity.y = src.translational_velocity.y
@@ -123,6 +126,9 @@ class CurlingMiniEnv(gym.Env):
         for i in range(16):
             src = stones_world.stones[i]
             dst = StoneSlot()
+            if self._is_empty_slot(src):
+                out.stones[i] = dst
+                continue
             dx, dy = self._to_sim_pos(src.position.x, src.position.y)
             dst.position.x = dx
             dst.position.y = dy
@@ -136,6 +142,17 @@ class CurlingMiniEnv(gym.Env):
     @staticmethod
     def _clone_stones(stones: StoneCoordinate) -> StoneCoordinate:
         return copy.deepcopy(stones)
+
+    @staticmethod
+    def _is_empty_slot(slot: StoneSlot) -> bool:
+        return (
+            float(slot.position.x) == 0.0
+            and float(slot.position.y) == 0.0
+            and float(slot.angle) == 0.0
+            and float(slot.translational_velocity.x) == 0.0
+            and float(slot.translational_velocity.y) == 0.0
+            and float(slot.angular_velocity) == 0.0
+        )
 
     @staticmethod
     def _parked_stone(slot: int) -> StoneSlot:
@@ -158,9 +175,9 @@ class CurlingMiniEnv(gym.Env):
         stones.stones[0].translational_velocity.x = 0.0
         stones.stones[0].translational_velocity.y = 0.0
         stones.stones[0].angular_velocity = 0.0
-        # Inactive stones parked off-sheet (downsheet) with zero velocity.
+        # Inactive stones are empty slots (all-zero) in C-ABI representation.
         for i in range(1, 16):
-            stones.stones[i] = self._parked_stone(i)
+            stones.stones[i] = StoneSlot()
         return stones
 
     def _stones_from_options(self, options: Optional[Dict[str, Any]]) -> StoneCoordinate:
@@ -174,13 +191,13 @@ class CurlingMiniEnv(gym.Env):
             raise ValueError("reset(options['stones_xy']) must be a sequence of length 16.")
         for i, xy in enumerate(stones_xy):
             if xy is None:
-                stones.stones[i] = self._parked_stone(i)
+                stones.stones[i] = StoneSlot()
                 continue
             if not isinstance(xy, Sequence) or len(xy) != 2:
                 raise ValueError(f"stones_xy[{i}] must be [x, y] or null.")
             x, y = float(xy[0]), float(xy[1])
             if x == 0.0 and y == 0.0:
-                stones.stones[i] = self._parked_stone(i)
+                stones.stones[i] = StoneSlot()
                 continue
             s = StoneSlot()
             s.position.x = x

@@ -65,10 +65,12 @@ class RandomPolicy(Policy):
 def _print(name: str, summary) -> None:
     print(
         f"[{name}] episodes={summary.episodes} "
+        f"learner W/L/T={summary.learner_wins}/{summary.learner_losses}/{summary.learner_ties} "
         f"win_rate={summary.win_rate:.3f} "
         f"mean_score_diff={summary.mean_score_diff:.3f} "
         f"mean_return={summary.mean_return:.3f} "
-        f"terminal_rate={summary.terminal_rate:.3f}"
+        f"terminal_rate={summary.terminal_rate:.3f} "
+        f"scoring_reason_counts={summary.scoring_reason_counts}"
     )
 
 

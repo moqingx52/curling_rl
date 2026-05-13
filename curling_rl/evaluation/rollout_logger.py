@@ -54,6 +54,7 @@ class RolloutLogger:
             "score_team0": _to_builtin(info.get("score_team0")),
             "score_team1": _to_builtin(info.get("score_team1")),
             "score_diff_team0": _to_builtin(info.get("score_diff_team0")),
+            "scoring_debug": _to_builtin(info.get("scoring_debug")),
         }
         with self._path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")

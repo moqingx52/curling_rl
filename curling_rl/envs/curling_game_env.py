@@ -14,7 +14,7 @@ from gymnasium import spaces
 
 from curling_rl.bindings.dc_loader import DCLoaderSession, Shot, StoneCoordinate, StoneSlot
 from curling_rl.game.match_context import build_context_vector
-from curling_rl.game.scoring import score_end
+from curling_rl.game.scoring import end_scoring_debug, score_end
 from curling_rl.game.stone_order import current_team_for_shot, stone_index_for_shot, throw_index_for_shot
 from curling_rl.rewards.reward_baseline import stones_to_observation
 from curling_rl.rewards.reward_game_baseline import compute_game_baseline_reward
@@ -118,15 +118,20 @@ class CurlingGameEnv(gym.Env):
         self._session.setup_player(self._player_plugin, self._player_json)
 
     def _to_sim_pos(self, x: float, y: float) -> tuple[float, float]:
-        return x - self._tee[0], y - self._tee[1]
+        # fcv1 uses centerline x=0 but keeps y in shot-origin coordinates.
+        return x - self._tee[0], y
 
     def _to_world_stones(self, stones: StoneCoordinate) -> StoneCoordinate:
         out = StoneCoordinate()
         for i in range(16):
             src = stones.stones[i]
             dst = StoneSlot()
+            if self._is_empty_slot(src):
+                # Preserve empty slots as all-zero in world coordinates.
+                out.stones[i] = dst
+                continue
             dst.position.x = src.position.x + self._tee[0]
-            dst.position.y = src.position.y + self._tee[1]
+            dst.position.y = src.position.y
             dst.angle = src.angle
             dst.translational_velocity.x = src.translational_velocity.x
             dst.translational_velocity.y = src.translational_velocity.y
@@ -139,6 +144,9 @@ class CurlingGameEnv(gym.Env):
         for i in range(16):
             src = stones_world.stones[i]
             dst = StoneSlot()
+            if self._is_empty_slot(src):
+                out.stones[i] = dst
+                continue
             dx, dy = self._to_sim_pos(src.position.x, src.position.y)
             dst.position.x = dx
             dst.position.y = dy
@@ -154,6 +162,17 @@ class CurlingGameEnv(gym.Env):
         return copy.deepcopy(stones)
 
     @staticmethod
+    def _is_empty_slot(slot: StoneSlot) -> bool:
+        return (
+            float(slot.position.x) == 0.0
+            and float(slot.position.y) == 0.0
+            and float(slot.angle) == 0.0
+            and float(slot.translational_velocity.x) == 0.0
+            and float(slot.translational_velocity.y) == 0.0
+            and float(slot.angular_velocity) == 0.0
+        )
+
+    @staticmethod
     def _parked_stone(slot: int) -> StoneSlot:
         s = StoneSlot()
         s.position.x = 0.0
@@ -166,8 +185,8 @@ class CurlingGameEnv(gym.Env):
 
     def _initial_stones(self) -> StoneCoordinate:
         stones = StoneCoordinate()
-        for i in range(16):
-            stones.stones[i] = self._parked_stone(i)
+        for i in range(16):  # all-zero slot => null stone in C-ABI bridge
+            stones.stones[i] = StoneSlot()
         return stones
 
     def _current_team(self) -> int:
@@ -209,6 +228,8 @@ class CurlingGameEnv(gym.Env):
             "hammer_team": self._hammer_team,
             "active_stone_index": stone_idx,
             "learner_team": self._learner_team,
+            # Matches ``FlattenGameObservation`` so SB3 / PPO can act as opponent too.
+            "context": self._context().astype(np.float32).copy(),
         }
 
     def _execute_one_shot(self, action: np.ndarray, *, acting_team: int) -> tuple[float, bool, dict[str, Any]]:
@@ -259,6 +280,7 @@ class CurlingGameEnv(gym.Env):
             end_score = score_end(self._stones_world, tee=self._tee, house_radius=self._house_radii[-1])
             self._score_team0 += end_score.team0
             self._score_team1 += end_score.team1
+            scoring_debug = end_scoring_debug(self._stones_world, tee=self._tee, house_radius=self._house_radii[-1])
             score_info = {
                 "end_score_team0": end_score.team0,
                 "end_score_team1": end_score.team1,
@@ -267,6 +289,7 @@ class CurlingGameEnv(gym.Env):
                 "score_team0": self._score_team0,
                 "score_team1": self._score_team1,
                 "score_diff_team0": self._score_team0 - self._score_team1,
+                "scoring_debug": scoring_debug,
             }
 
         info = {
@@ -318,7 +341,22 @@ class CurlingGameEnv(gym.Env):
         auto_reward, terminated, auto_infos = self._auto_play_until_learner_turn()
         if terminated:
             obs = self._obs()
-            return obs, {"auto_reward": auto_reward, "auto_shots": auto_infos, "reset_terminal": True}
+            out: dict[str, Any] = {"auto_reward": auto_reward, "auto_shots": auto_infos, "reset_terminal": True}
+            if auto_infos:
+                last = auto_infos[-1]
+                for k in (
+                    "score_team0",
+                    "score_team1",
+                    "score_diff_team0",
+                    "end_score_team0",
+                    "end_score_team1",
+                    "end_scoring_team",
+                    "end_points",
+                    "scoring_debug",
+                ):
+                    if k in last:
+                        out[k] = last[k]
+            return obs, out
         obs = self._obs()
         return obs, {"auto_reward": auto_reward, "auto_shots": auto_infos, "reset_terminal": False}
 
@@ -350,6 +388,20 @@ class CurlingGameEnv(gym.Env):
             "next_team": (self._current_team() if not terminated else None),
             "shot_num_next": self._shot_num,
         }
+        if terminated and auto_infos:
+            last = auto_infos[-1]
+            for k in (
+                "score_team0",
+                "score_team1",
+                "score_diff_team0",
+                "end_score_team0",
+                "end_score_team1",
+                "end_scoring_team",
+                "end_points",
+                "scoring_debug",
+            ):
+                if k in last:
+                    out_info[k] = last[k]
         return obs, float(total_reward), terminated, False, out_info
 
     def close(self) -> None:

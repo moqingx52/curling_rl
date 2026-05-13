@@ -51,6 +51,7 @@ def main() -> None:
         total = float(info.get("auto_reward", 0.0))
         done = False
         steps = 0
+        step_info: dict = {}
         while not done:
             action = learner.act(np.asarray(obs["stones"], dtype=np.float32).reshape(-1), {})
             obs, rew, term, trunc, step_info = env.step(action)
@@ -61,6 +62,8 @@ def main() -> None:
         print(f"episode_return={total:.4f}")
         print(f"score_team0={step_info.get('score_team0', 0)} score_team1={step_info.get('score_team1', 0)}")
         print(f"score_diff_team0={step_info.get('score_diff_team0', 0)}")
+        if step_info.get("scoring_debug") is not None:
+            print(f"scoring_debug={step_info.get('scoring_debug')}")
     finally:
         env.close()
 
