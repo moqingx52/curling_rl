@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+import copy
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import gymnasium as gym
 import numpy as np
@@ -89,6 +90,8 @@ class CurlingMiniEnv(gym.Env):
 
         self._step_count = 0
         self._last_stones: Optional[StoneCoordinate] = None
+        self._base_stones_world: Optional[StoneCoordinate] = None
+        self._active_stone_index = 0
 
     def _ensure_backend(self) -> None:
         self._session.setup_simulator(self._sim_plugin, self._sim_json)
@@ -112,22 +115,73 @@ class CurlingMiniEnv(gym.Env):
             out.stones[i] = dst
         return out
 
+    def _to_sim_stones(self, stones_world: StoneCoordinate) -> StoneCoordinate:
+        out = StoneCoordinate()
+        for i in range(16):
+            src = stones_world.stones[i]
+            dst = StoneSlot()
+            dx, dy = self._to_sim_pos(src.position.x, src.position.y)
+            dst.position.x = dx
+            dst.position.y = dy
+            dst.angle = src.angle
+            dst.translational_velocity.x = src.translational_velocity.x
+            dst.translational_velocity.y = src.translational_velocity.y
+            dst.angular_velocity = src.angular_velocity
+            out.stones[i] = dst
+        return out
+
+    @staticmethod
+    def _clone_stones(stones: StoneCoordinate) -> StoneCoordinate:
+        return copy.deepcopy(stones)
+
+    @staticmethod
+    def _parked_stone(slot: int) -> StoneSlot:
+        s = StoneSlot()
+        s.position.x = 0.0
+        s.position.y = -25.0 - 0.05 * float(slot)
+        s.angle = 0.0
+        s.translational_velocity.x = 0.0
+        s.translational_velocity.y = 0.0
+        s.angular_velocity = 0.0
+        return s
+
     def _initial_stones(self) -> StoneCoordinate:
         stones = StoneCoordinate()
         # Active stone at hack / delivery line, at rest until shot applied in step().
         stones.stones[0] = StoneSlot()
-        dx, dy = self._to_sim_pos(self._delivery[0], self._delivery[1])
-        stones.stones[0].position.x = dx
-        stones.stones[0].position.y = dy
+        stones.stones[0].position.x = self._delivery[0]
+        stones.stones[0].position.y = self._delivery[1]
         stones.stones[0].angle = 0.0
         stones.stones[0].translational_velocity.x = 0.0
         stones.stones[0].translational_velocity.y = 0.0
         stones.stones[0].angular_velocity = 0.0
         # Inactive stones parked off-sheet (downsheet) with zero velocity.
         for i in range(1, 16):
+            stones.stones[i] = self._parked_stone(i)
+        return stones
+
+    def _stones_from_options(self, options: Optional[Dict[str, Any]]) -> StoneCoordinate:
+        stones = self._initial_stones()
+        if not options:
+            return stones
+        stones_xy = options.get("stones_xy")
+        if stones_xy is None:
+            return stones
+        if not isinstance(stones_xy, Sequence) or len(stones_xy) != 16:
+            raise ValueError("reset(options['stones_xy']) must be a sequence of length 16.")
+        for i, xy in enumerate(stones_xy):
+            if xy is None:
+                stones.stones[i] = self._parked_stone(i)
+                continue
+            if not isinstance(xy, Sequence) or len(xy) != 2:
+                raise ValueError(f"stones_xy[{i}] must be [x, y] or null.")
+            x, y = float(xy[0]), float(xy[1])
+            if x == 0.0 and y == 0.0:
+                stones.stones[i] = self._parked_stone(i)
+                continue
             s = StoneSlot()
-            s.position.x = 0.0
-            s.position.y = -25.0 - 0.05 * float(i)
+            s.position.x = x
+            s.position.y = y
             s.angle = 0.0
             s.translational_velocity.x = 0.0
             s.translational_velocity.y = 0.0
@@ -144,12 +198,19 @@ class CurlingMiniEnv(gym.Env):
         super().reset(seed=seed)
         self._step_count = 0
         self._ensure_backend()
-        stones = self._initial_stones()
-        self._session.simulator_set_stones(self._session.simulator_id, stones)
+        self._active_stone_index = 0
+        if options and "active_stone_index" in options:
+            idx = int(options["active_stone_index"])
+            if idx < 0 or idx > 15:
+                raise ValueError("active_stone_index must be in [0, 15].")
+            self._active_stone_index = idx
+        self._base_stones_world = self._stones_from_options(options)
+        stones_sim = self._to_sim_stones(self._base_stones_world)
+        self._session.simulator_set_stones(self._session.simulator_id, stones_sim)
         sim_stones = self._session.simulator_get_stones(self._session.simulator_id)
         self._last_stones = self._to_world_stones(sim_stones)
         obs = stones_to_observation(self._last_stones).astype(np.float32)
-        return obs, {"raw_shot": None}
+        return obs, {"raw_shot": None, "active_stone_index": self._active_stone_index}
 
     def step(self, action: np.ndarray) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
         self._step_count += 1
@@ -164,20 +225,22 @@ class CurlingMiniEnv(gym.Env):
 
         vx = played.translational_velocity * math.cos(played.release_angle)
         vy = played.translational_velocity * math.sin(played.release_angle)
+        if self._base_stones_world is None:
+            self._base_stones_world = self._initial_stones()
+        stones_world = self._clone_stones(self._base_stones_world)
+        idx = self._active_stone_index
+        stones_world.stones[idx].position.x = self._delivery[0]
+        stones_world.stones[idx].position.y = self._delivery[1]
+        stones_world.stones[idx].angle = 0.0
+        stones_world.stones[idx].translational_velocity.x = float(vx)
+        stones_world.stones[idx].translational_velocity.y = float(vy)
+        stones_world.stones[idx].angular_velocity = float(played.angular_velocity)
 
-        stones = self._initial_stones()
-        dx, dy = self._to_sim_pos(self._delivery[0], self._delivery[1])
-        stones.stones[0].position.x = dx
-        stones.stones[0].position.y = dy
-        stones.stones[0].angle = 0.0
-        stones.stones[0].translational_velocity.x = float(vx)
-        stones.stones[0].translational_velocity.y = float(vy)
-        stones.stones[0].angular_velocity = float(played.angular_velocity)
-
-        self._session.simulator_set_stones(self._session.simulator_id, stones)
+        self._session.simulator_set_stones(self._session.simulator_id, self._to_sim_stones(stones_world))
         self._session.simulator_simulate_full(self._session.simulator_id, self._sheet_width)
         after = self._to_world_stones(self._session.simulator_get_stones(self._session.simulator_id))
         self._last_stones = after
+        self._base_stones_world = self._clone_stones(after)
 
         r_main, comp = baseline_reward(
             stones_after=after,
@@ -187,7 +250,7 @@ class CurlingMiniEnv(gym.Env):
             velocity_penalty=self._velocity_penalty,
             house_radii=self._house_radii,
             outside_house_penalty=self._outside_house_penalty,
-            moving_stone_index=0,
+            moving_stone_index=idx,
         )
         off_pen = off_sheet_penalty(after, sheet_half_width=self._sheet_width)
         reward = float(r_main + off_pen)
@@ -204,6 +267,7 @@ class CurlingMiniEnv(gym.Env):
                 played.angular_velocity,
                 played.release_angle,
             ),
+            "active_stone_index": idx,
             "reward_components": comp,
         }
         return obs, reward, terminated, truncated, info
