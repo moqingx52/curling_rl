@@ -116,6 +116,55 @@ python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml
 
 [`configs/train_tee_dummy.yaml`](configs/train_tee_dummy.yaml) 通过 `env_config_path` 指向环境设置，并包含较小的 `ppo` / `eval` 配置块。
 
+## 如何开始智能体训练
+
+按目标选一条路径即可；两条路径共用同一套 DigitalCurling loader 与 `Box(3)` 出手动作。
+
+### 1. 一次性准备
+
+1. 按上文「构建 Digital Curling」生成 `libdigitalcurling_plugin_loader.so`。
+2. 安装训练依赖（PyTorch + Stable-Baselines3，体积较大）：
+
+   ```bash
+   cd curling_rl
+   pip install -e ".[train]"
+   ```
+
+3. 每个新终端建议设置 loader（路径按你的构建目录调整）：
+
+   ```bash
+   export DIGITALCURLING_PLUGIN_LOADER="$(pwd)/../DigitalCurling/build/linux-bundle/src/plugin-loader/libdigitalcurling_plugin_loader.so"
+   ```
+
+4. **对抗 / API 规则对手**：`APIRulePolicy` 通过 `APITacticAdapter` 加载仓库根目录下的 [`API`](../API) 战术库（默认 `core.strategy_library_copy`）。若 `import` 失败，请从包含 `API/` 的仓库根目录运行脚本，或检查 `curling_rl` 与 `API` 的相对位置是否与默认一致。
+
+### 2. 路径 A：单发环境（`CurlingMiniEnv`）
+
+适合先跑通物理与 PPO 管线，再进整局。
+
+| 步骤 | 命令 |
+|------|------|
+| 冒烟 | `python scripts/smoke_rollout.py` |
+| 短时 PPO（并与 TeeGreedy 对比距离） | `python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml` |
+
+环境与奖励由 [`configs/train_tee_dummy.yaml`](configs/train_tee_dummy.yaml) 中的 `env_config_path`（默认 [`configs/env_default.yaml`](configs/env_default.yaml)）控制。可选在 `reward` 中设置 `name: mini_baseline` 走注册表（见 `curling_rl.rewards.reward_registry`）。
+
+### 3. 路径 B：一局 16 投 vs 固定 API 对手（`CurlingGameEnv`，Phase 1）
+
+环境在 `step` 内自动执行对手回合，PPO 始终只决策「学习方」出手；语义见下文英文 README 中 *Single-side training semantics*，或代码 `CurlingGameEnv`。
+
+| 步骤 | 命令 |
+|------|------|
+| 跑满一局（冒烟） | `python scripts/smoke_game_rollout.py --config configs/game_default.yaml` |
+| 基线对比（Random / TeeGreedy / API vs API） | `python scripts/eval_game_policies.py --config configs/game_default.yaml --episodes 50` |
+| **开始 PPO 训练** | `python scripts/train_phase1_vs_api.py --config configs/train_phase1_vs_api.yaml` |
+
+训练脚本内部使用 [`FlattenGameObservation`](curling_rl/curling_rl/envs/wrappers.py) 将 `{"stones","context"}` 压平后交给 SB3。常用可调项见 [`configs/train_phase1_vs_api.yaml`](configs/train_phase1_vs_api.yaml)：`env_config_path`（默认 [`configs/game_default.yaml`](configs/game_default.yaml)）、`ppo.total_timesteps`、`eval.episodes`；可选 `eval.rollout_log_path` 输出每投 JSONL。默认模型保存路径为 `artifacts/phase1_ppo_api.zip`，可用 `python scripts/train_phase1_vs_api.py --save /path/to/model.zip` 覆盖。
+
+### 4. 调大实验规模时
+
+在 `train_phase1_vs_api.yaml` 中增大 `ppo.total_timesteps` 与 `eval.episodes`；对局规则与 hammer 等见 [`configs/game_default.yaml`](configs/game_default.yaml) 中 `env` 段。
+
 ## 配置
 
 见 [configs/env_default.yaml](configs/env_default.yaml)。可选 `robot.tee_greedy` 块控制朴素贪心机器人。覆盖 loader 路径：
@@ -198,6 +247,21 @@ python scripts/train_ppo_baseline.py
 
 `curling_rl.envs:CurlingMiniEnv` — minimal single-shot physics MDP: one stone, simulate until rest, dense reward toward tee (configurable). Suitable for pipeline smoke tests and RL prototyping before full match rules.
 
+`curling_rl.envs:CurlingGameEnv` — one-end (16-shot) alternating game env with optional built-in opponent policy. It keeps the same 3D action semantics but returns a dict observation:
+
+- `stones`: shape `(16, 4)` from all stone states.
+- `context`: shape `(7,)` with shot progress, team turn, hammer, score proxy, and house occupancy counts.
+
+### Single-side training semantics (Phase 1)
+
+`CurlingGameEnv` supports `opponent_policy` + `learner_team` directly in env constructor.
+
+- `step(action)` applies the learner shot.
+- If the next shot belongs to the opponent, the env auto-plays opponent turns internally until control returns to learner (or episode ends).
+- Returned reward is the learner-perspective sum over learner shot + internal opponent shots.
+
+This keeps PPO rollouts aligned with one-agent control and avoids writing custom external turn loops for the fixed API opponent phase.
+
 ### Updated interfaces and rules (real-sheet refactor)
 
 The environment was refactored to align with real curling sheet semantics while keeping the same high-level Gym API.
@@ -230,6 +294,7 @@ The environment was refactored to align with real curling sheet semantics while 
 Rule-based and (later) learned strategies live under [`curling_rl/curling_rl/robot/`](curling_rl/curling_rl/robot/).
 
 - **`TeeGreedyPolicy`** ([`curling_rl/curling_rl/robot/tee_greedy.py`](curling_rl/curling_rl/robot/tee_greedy.py)): zero-training “dumb” robot — aims from `delivery_position` toward `tee_position` with fixed speed (midpoint of velocity bounds or `robot.tee_greedy.fixed_speed`), `omega` from config, optional `angle_jitter_std`. Uses the same YAML as the env so geometry stays consistent.
+- **`APIRulePolicy`** ([`curling_rl/curling_rl/robot/api_rule_policy.py`](curling_rl/curling_rl/robot/api_rule_policy.py)): tactical API-based priority policy (`double_hit_*`, `take_out`, `freeze`, `defense`, `occupy`, fallback `middle_in_center`) for fixed-opponent training and league eval.
 
 **Evaluation metrics** (after each episode, from `info["reward_components"]["distance_to_tee"]`):
 
@@ -251,6 +316,55 @@ python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml
 ```
 
 [`configs/train_tee_dummy.yaml`](configs/train_tee_dummy.yaml) points at `env_config_path` for env settings and holds small `ppo` / `eval` blocks.
+
+## How to start agent training
+
+Pick one track; both use the same DigitalCurling loader and `Box(3)` shot actions.
+
+### 1. One-time setup
+
+1. Build Digital Curling so `libdigitalcurling_plugin_loader.so` exists (see above).
+2. Install training extras (PyTorch + Stable-Baselines3; large download):
+
+   ```bash
+   cd curling_rl
+   pip install -e ".[train]"
+   ```
+
+3. In each new shell, point at your loader (adjust path if your build dir differs):
+
+   ```bash
+   export DIGITALCURLING_PLUGIN_LOADER="$(pwd)/../DigitalCurling/build/linux-bundle/src/plugin-loader/libdigitalcurling_plugin_loader.so"
+   ```
+
+4. **Adversarial / API opponent**: `APIRulePolicy` loads the tactical library under [`../API`](../API) via `APITacticAdapter` (default module `core.strategy_library_copy`). If imports fail, run scripts from the repo root that contains `API/`, or fix the relative layout.
+
+### 2. Track A: single-shot `CurlingMiniEnv`
+
+Good for smoke tests and a first PPO baseline before full ends.
+
+| Step | Command |
+|------|---------|
+| Smoke | `python scripts/smoke_rollout.py` |
+| Short PPO (+ distance stats vs TeeGreedy) | `python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml` |
+
+Env + reward are driven by `env_config_path` inside [`configs/train_tee_dummy.yaml`](configs/train_tee_dummy.yaml) (default [`configs/env_default.yaml`](configs/env_default.yaml)). You may set `reward.name: mini_baseline` in YAML to use the reward registry (`curling_rl.rewards.reward_registry`).
+
+### 3. Track B: 16-shot end vs fixed `APIRulePolicy` (`CurlingGameEnv`, Phase 1)
+
+The env auto-plays opponent turns inside `step` so PPO only ever chooses the learner’s shots (see *Single-side training semantics* above).
+
+| Step | Command |
+|------|---------|
+| Smoke one full end | `python scripts/smoke_game_rollout.py --config configs/game_default.yaml` |
+| Baseline league (Random / TeeGreedy / API vs API) | `python scripts/eval_game_policies.py --config configs/game_default.yaml --episodes 50` |
+| **Start PPO training** | `python scripts/train_phase1_vs_api.py --config configs/train_phase1_vs_api.yaml` |
+
+`train_phase1_vs_api.py` wraps the env with [`FlattenGameObservation`](curling_rl/curling_rl/envs/wrappers.py) for SB3. Tune [`configs/train_phase1_vs_api.yaml`](configs/train_phase1_vs_api.yaml): `env_config_path` (default [`configs/game_default.yaml`](configs/game_default.yaml)), `ppo.total_timesteps`, `eval.episodes`; optional `eval.rollout_log_path` for JSONL per shot. Default checkpoint path is `artifacts/phase1_ppo_api.zip` (override with `--save /path/to/model.zip`).
+
+### 4. Scaling up
+
+Increase `ppo.total_timesteps` and `eval.episodes` in `train_phase1_vs_api.yaml`. End rules and hammer live under the `env` block in [`configs/game_default.yaml`](configs/game_default.yaml).
 
 ## Configuration
 

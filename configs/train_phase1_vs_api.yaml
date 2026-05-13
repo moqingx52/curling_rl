@@ -1,0 +1,16 @@
+env_config_path: "configs/game_default.yaml"
+
+ppo:
+  total_timesteps: 30000
+  n_steps: 256
+  batch_size: 64
+  learning_rate: 0.0003
+  n_epochs: 4
+  gamma: 0.99
+  verbose: 1
+
+eval:
+  episodes: 30
+  seed: 42
+  rollout_log_path: "artifacts/phase1_rollout.jsonl"
+

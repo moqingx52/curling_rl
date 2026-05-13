@@ -14,6 +14,7 @@ from gymnasium import spaces
 
 from curling_rl.bindings.dc_loader import DCLoaderSession, Shot, StoneCoordinate, StoneSlot
 from curling_rl.rewards.reward_baseline import baseline_reward, off_sheet_penalty, stones_to_observation
+from curling_rl.rewards.reward_registry import resolve_reward
 
 
 def _default_config_path() -> Path:
@@ -87,6 +88,8 @@ class CurlingMiniEnv(gym.Env):
         self._tee_weight = float(rew.get("tee_weight", 1.0))
         self._velocity_penalty = float(rew.get("velocity_penalty", 0.01))
         self._outside_house_penalty = float(rew.get("outside_house_penalty", 0.5))
+        reward_name = str(rew.get("name", "mini_baseline"))
+        self._reward_fn = resolve_reward(reward_name, default=self._default_reward)
 
         self._step_count = 0
         self._last_stones: Optional[StoneCoordinate] = None
@@ -212,6 +215,28 @@ class CurlingMiniEnv(gym.Env):
         obs = stones_to_observation(self._last_stones).astype(np.float32)
         return obs, {"raw_shot": None, "active_stone_index": self._active_stone_index}
 
+    def _default_reward(
+        self,
+        *,
+        stones_after: StoneCoordinate,
+        shot_velocity: float,
+        moving_stone_index: int,
+    ) -> Tuple[float, Dict[str, Any]]:
+        r_main, comp = baseline_reward(
+            stones_after=stones_after,
+            shot_velocity=shot_velocity,
+            tee=self._tee,
+            tee_weight=self._tee_weight,
+            velocity_penalty=self._velocity_penalty,
+            house_radii=self._house_radii,
+            outside_house_penalty=self._outside_house_penalty,
+            moving_stone_index=moving_stone_index,
+        )
+        off_pen = off_sheet_penalty(stones_after, sheet_half_width=self._sheet_width)
+        comp = dict(comp)
+        comp["off_sheet_penalty"] = off_pen
+        return float(r_main + off_pen), comp
+
     def step(self, action: np.ndarray) -> Tuple[np.ndarray, float, bool, bool, Dict[str, Any]]:
         self._step_count += 1
         a = np.clip(
@@ -242,7 +267,7 @@ class CurlingMiniEnv(gym.Env):
         self._last_stones = after
         self._base_stones_world = self._clone_stones(after)
 
-        r_main, comp = baseline_reward(
+        reward, comp = self._reward_fn(
             stones_after=after,
             shot_velocity=played.translational_velocity,
             tee=self._tee,
@@ -251,11 +276,8 @@ class CurlingMiniEnv(gym.Env):
             house_radii=self._house_radii,
             outside_house_penalty=self._outside_house_penalty,
             moving_stone_index=idx,
+            sheet_half_width=self._sheet_width,
         )
-        off_pen = off_sheet_penalty(after, sheet_half_width=self._sheet_width)
-        reward = float(r_main + off_pen)
-        comp = dict(comp)
-        comp["off_sheet_penalty"] = off_pen
 
         obs = stones_to_observation(after).astype(np.float32)
         terminated = self._step_count >= self._max_episode_steps

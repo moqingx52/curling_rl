@@ -1,0 +1,33 @@
+# Default settings for CurlingGameEnv (single end, 16 alternating shots).
+
+loader:
+  library_path: ""
+
+simulator:
+  plugin_name: "fcv1"
+  json: '{"type":"fcv1","seconds_per_frame":0.02}'
+  sheet_width: 4.75
+
+player:
+  plugin_name: "identical"
+  json: null
+
+env:
+  delivery_position: [2.375, 10.61]
+  tee_position: [2.375, 4.88]
+  house_radii: [0.15, 0.61, 1.22, 1.83]
+  max_episode_steps: 16
+  hammer_team: 1
+  action_velocity_low: 0.1
+  action_velocity_high: 3.5
+  action_angular_velocity_low: -8.0
+  action_angular_velocity_high: 8.0
+  action_angle_low: -1.58
+  action_angle_high: 1.58
+
+reward:
+  name: "game_baseline"
+  tee_weight: 1.0
+  velocity_penalty: 0.01
+  terminal_outcome_weight: 1.0
+

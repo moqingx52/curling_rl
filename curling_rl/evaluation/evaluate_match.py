@@ -1,0 +1,100 @@
+"""Helpers to evaluate learner-vs-opponent matches on CurlingGameEnv."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from curling_rl.envs.curling_game_env import CurlingGameEnv
+from curling_rl.evaluation.rollout_logger import RolloutLogger
+from curling_rl.robot.base import Policy
+
+
+def _flatten_stones(obs: dict[str, np.ndarray]) -> np.ndarray:
+    return np.asarray(obs["stones"], dtype=np.float32).reshape(-1)
+
+
+@dataclass
+class MatchEvalSummary:
+    episodes: int
+    win_rate: float
+    mean_score_diff: float
+    mean_return: float
+    terminal_rate: float
+
+
+def evaluate_matches(
+    *,
+    env_config_path: str | Path,
+    learner_policy: Policy,
+    opponent_policy: Policy,
+    episodes: int,
+    seed: int = 0,
+    learner_team: int = 0,
+    logger: RolloutLogger | None = None,
+) -> MatchEvalSummary:
+    returns: list[float] = []
+    diffs: list[float] = []
+    wins = 0
+    terminals = 0
+
+    for ep in range(episodes):
+        learner_policy.reset(seed=seed + ep)
+        opponent_policy.reset(seed=seed + ep + 10000)
+        env = CurlingGameEnv(
+            config_path=env_config_path,
+            opponent_policy=opponent_policy,
+            learner_team=learner_team,
+        )
+        try:
+            obs, info = env.reset(seed=seed + ep)
+            done = False
+            ep_ret = float(info.get("auto_reward", 0.0))
+            while not done:
+                flat = _flatten_stones(obs)
+                learner_info: dict[str, Any] = {
+                    "shot_num": int(obs["context"][0] * 16.0),
+                    "current_team": learner_team,
+                    "is_init": int(obs["context"][0] <= 1e-6),
+                    "context": np.asarray(obs["context"], dtype=np.float32).reshape(-1),
+                    "obs_dict": obs,
+                }
+                act = learner_policy.act(flat, learner_info)
+                obs, rew, term, trunc, step_info = env.step(act)
+                done = term or trunc
+                ep_ret += float(rew)
+                if logger is not None and "shot_num" in step_info:
+                    logger.log_shot(
+                        episode_id=ep,
+                        shot_num=int(step_info["shot_num"]),
+                        acting_team=int(step_info.get("current_team", learner_team)),
+                        selected_tactic=None,
+                        residual=None,
+                        reward=float(rew),
+                        info=step_info,
+                    )
+            returns.append(ep_ret)
+            if done:
+                terminals += 1
+            score_diff = float(step_info.get("score_diff_team0", 0.0))
+            if learner_team == 1:
+                score_diff = -score_diff
+            diffs.append(score_diff)
+            if score_diff > 0:
+                wins += 1
+        finally:
+            env.close()
+
+    arr_r = np.asarray(returns, dtype=np.float64) if returns else np.asarray([0.0])
+    arr_d = np.asarray(diffs, dtype=np.float64) if diffs else np.asarray([0.0])
+    return MatchEvalSummary(
+        episodes=episodes,
+        win_rate=float(wins / max(1, episodes)),
+        mean_score_diff=float(arr_d.mean()),
+        mean_return=float(arr_r.mean()),
+        terminal_rate=float(terminals / max(1, episodes)),
+    )
+
