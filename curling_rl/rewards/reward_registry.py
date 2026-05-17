@@ -7,6 +7,7 @@ from typing import Any
 
 from curling_rl.rewards.reward_baseline import baseline_reward, off_sheet_penalty
 from curling_rl.rewards.reward_game_baseline import compute_game_baseline_reward
+from curling_rl.rewards.reward_game_win import compute_game_win_reward
 
 RewardFn = Callable[..., tuple[float, dict[str, Any]]]
 
@@ -43,6 +44,7 @@ def compute_mini_baseline_reward(
 _REGISTRY: dict[str, RewardFn] = {
     "mini_baseline": compute_mini_baseline_reward,
     "game_baseline": compute_game_baseline_reward,
+    "game_win": compute_game_win_reward,
 }
 
 

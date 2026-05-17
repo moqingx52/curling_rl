@@ -1,0 +1,53 @@
+env_config_path: "configs/game_train_vs_api.yaml"
+
+training:
+  device: "cuda"
+  n_envs: 16
+  seed: 42
+  learner_team: 0
+  use_vecnormalize: true
+  net_arch: [256, 256]
+
+ppo:
+  total_timesteps: 3000000
+  n_steps: 512
+  batch_size: 4096
+  n_epochs: 10
+  learning_rate: 0.0003
+  gamma: 0.995
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.02
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  verbose: 1
+
+curriculum:
+  - name: "warmup_tee"
+    timesteps: 400000
+    opponents:
+      tee_greedy: 1.0
+  - name: "middle_demo"
+    timesteps: 800000
+    opponents:
+      demo: 1.0
+  - name: "api_focus"
+    timesteps: 1800000
+    opponents:
+      api: 1.0
+
+eval:
+  eval_freq: 100000
+  episodes: 30
+  final_episodes: 100
+  seed: 123
+
+preflight:
+  episodes: 20
+  seed: 123
+
+artifacts:
+  best_model_path: "artifacts/phase2_ppo_api_best.zip"
+  last_model_path: "artifacts/phase2_ppo_api_last.zip"
+  best_vecnorm_path: "artifacts/phase2_vecnormalize_best.pkl"
+  last_vecnorm_path: "artifacts/phase2_vecnormalize_last.pkl"

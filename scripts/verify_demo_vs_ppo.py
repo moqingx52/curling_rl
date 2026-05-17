@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate DemoRobotPolicy vs a trained Phase-1 PPO checkpoint (CurlingGameEnv)."""
+"""Evaluate DemoRobotPolicy vs Phase-1 PPO with optional ASCII sheet visualization."""
 
 from __future__ import annotations
 
@@ -27,18 +27,14 @@ os.environ.setdefault(
     ),
 )
 
-from curling_rl.evaluation.evaluate_match import evaluate_matches
+from curling_rl.evaluation.match_viz import add_viz_cli_args, print_summary, run_match_evaluation
 from curling_rl.robot import DemoRobotPolicy, SB3GamePolicy
 
 
 def main() -> None:
-    try:
-        from stable_baselines3 import PPO
-    except ImportError as e:
-        print("Install: pip install -e '.[train]'", file=sys.stderr)
-        raise SystemExit(1) from e
-
-    p = argparse.ArgumentParser(description="Demo simple policy vs Phase-1 PPO zip on CurlingGameEnv.")
+    p = argparse.ArgumentParser(
+        description="Demo simple policy vs Phase-1 PPO zip on CurlingGameEnv.",
+    )
     p.add_argument("--config", type=Path, default=_ROOT / "configs" / "game_default.yaml")
     p.add_argument(
         "--ppo-model",
@@ -50,11 +46,21 @@ def main() -> None:
         "--learner",
         choices=("demo", "ppo"),
         default="demo",
-        help="Who is learner_team=0: 'demo' (simple robot) or 'ppo' (checkpoint).",
+        help="learner_team=0: 'demo' (default) or 'ppo'.",
     )
-    p.add_argument("--episodes", type=int, default=30)
-    p.add_argument("--seed", type=int, default=0)
+    add_viz_cli_args(p)
+    p.set_defaults(episodes=30)
     args = p.parse_args()
+
+    try:
+        from stable_baselines3 import PPO
+    except ImportError as e:
+        print("Install: pip install -e '.[train]'", file=sys.stderr)
+        raise SystemExit(1) from e
+
+    if args.episodes < 1:
+        print("--episodes must be >= 1", file=sys.stderr)
+        raise SystemExit(2)
 
     if not args.ppo_model.is_file():
         print(f"Missing PPO checkpoint: {args.ppo_model}", file=sys.stderr)
@@ -75,20 +81,27 @@ def main() -> None:
         learner, opponent = ppo_policy, demo_policy
         label = "PPO (learner) vs demo (opponent)"
 
-    s = evaluate_matches(
-        env_config_path=args.config,
-        learner_policy=learner,
-        opponent_policy=opponent,
-        episodes=args.episodes,
-        seed=args.seed,
-        learner_team=0,
-    )
-    print(f"[{label}] episodes={s.episodes} "
-          f"learner W/L/T={s.learner_wins}/{s.learner_losses}/{s.learner_ties} "
-          f"win_rate={s.win_rate:.3f} mean_score_diff={s.mean_score_diff:.3f} "
-          f"mean_return={s.mean_return:.3f} scoring_reason_counts={s.scoring_reason_counts}")
-    if s.scoring_debug_last:
-        print(f"scoring_debug_last={s.scoring_debug_last}")
+    grid_size = (args.grid_width, args.grid_height)
+    try:
+        summary = run_match_evaluation(
+            config_path=args.config,
+            cfg=cfg,
+            learner_policy=learner,
+            opponent_policy=opponent,
+            label=label,
+            episodes=args.episodes,
+            seed=args.seed,
+            learner_team=0,
+            viz=args.viz,
+            only_final=args.only_final,
+            viz_episode=args.viz_episode,
+            grid_size=grid_size,
+        )
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        raise SystemExit(2) from e
+
+    print_summary(label, summary)
 
 
 if __name__ == "__main__":
