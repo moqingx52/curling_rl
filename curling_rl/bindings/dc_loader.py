@@ -7,6 +7,7 @@ See DigitalCurling headers:
 
 from __future__ import annotations
 
+import json
 import os
 from ctypes import (
     CDLL,
@@ -19,10 +20,11 @@ from ctypes import (
     c_int,
     c_size_t,
     c_uint8,
+    c_void_p,
     create_string_buffer,
 )
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 # --- Error codes (data_object.h) ---
@@ -143,6 +145,27 @@ class DCLoaderSession:
         L.dc_loader_simulator_simulate.argtypes = [POINTER(Uuid), c_int, c_float]
         L.dc_loader_simulator_simulate.restype = c_int
 
+        L.dc_loader_simulator_step.argtypes = [POINTER(Uuid), c_int, c_float]
+        L.dc_loader_simulator_step.restype = c_int
+
+        L.dc_loader_simulator_get_collisions_snapshot.argtypes = [
+            POINTER(Uuid),
+            POINTER(c_void_p),
+            POINTER(c_size_t),
+        ]
+        L.dc_loader_simulator_get_collisions_snapshot.restype = c_int
+
+        L.dc_loader_snapshot_get_data.argtypes = [
+            c_void_p,
+            c_char_p,
+            c_size_t,
+            POINTER(c_size_t),
+        ]
+        L.dc_loader_snapshot_get_data.restype = c_int
+
+        L.dc_loader_destroy_snapshot.argtypes = [c_void_p]
+        L.dc_loader_destroy_snapshot.restype = c_int
+
         L.dc_loader_simulator_are_all_stones_stopped.argtypes = [POINTER(Uuid), POINTER(c_bool)]
         L.dc_loader_simulator_are_all_stones_stopped.restype = c_int
 
@@ -229,15 +252,64 @@ class DCLoaderSession:
         )
         return stones
 
-    def simulator_simulate_full(self, simulator_id: Uuid, sheet_width: float) -> None:
+    def _snapshot_read_json(self, handle: c_void_p) -> str:
+        required = c_size_t(0)
         self._check(
-            self._lib.dc_loader_simulator_simulate(
+            self._lib.dc_loader_snapshot_get_data(handle, None, 0, byref(required)),
+            "dc_loader_snapshot_get_data(size)",
+        )
+        if required.value == 0:
+            return "[]"
+        buf = create_string_buffer(required.value)
+        self._check(
+            self._lib.dc_loader_snapshot_get_data(handle, buf, required.value, byref(required)),
+            "dc_loader_snapshot_get_data",
+        )
+        return buf.value.decode("utf-8", errors="replace")
+
+    def simulator_get_collisions(self, simulator_id: Uuid) -> list[dict[str, Any]]:
+        """Collisions from the simulator's most recent Step() (JSON array)."""
+        handle = c_void_p()
+        snapshot_size = c_size_t(0)
+        self._check(
+            self._lib.dc_loader_simulator_get_collisions_snapshot(
                 byref(simulator_id),
-                DIGITALCURLING_SIMULATE_MODE_FULL,
+                byref(handle),
+                byref(snapshot_size),
+            ),
+            "dc_loader_simulator_get_collisions_snapshot",
+        )
+        if not handle.value:
+            return []
+        try:
+            raw = self._snapshot_read_json(handle)
+            data = json.loads(raw) if raw else []
+            if not isinstance(data, list):
+                raise DCLoaderError(f"collision snapshot is not a JSON array: {type(data)}")
+            return data
+        finally:
+            self._check(
+                self._lib.dc_loader_destroy_snapshot(handle),
+                "dc_loader_destroy_snapshot",
+            )
+
+    def simulator_step(self, simulator_id: Uuid, frames: int, sheet_width: float) -> None:
+        self._check(
+            self._lib.dc_loader_simulator_step(
+                byref(simulator_id),
+                int(frames),
                 float(sheet_width),
             ),
-            "dc_loader_simulator_simulate",
+            "dc_loader_simulator_step",
         )
+
+    def simulator_simulate_full(self, simulator_id: Uuid, sheet_width: float) -> list[dict[str, Any]]:
+        """Run until all stones stop; return all per-frame engine collision events."""
+        events: list[dict[str, Any]] = []
+        while not self.simulator_all_stopped(simulator_id):
+            self.simulator_step(simulator_id, 1, sheet_width)
+            events.extend(self.simulator_get_collisions(simulator_id))
+        return events
 
     def simulator_all_stopped(self, simulator_id: Uuid) -> bool:
         flag = c_bool()

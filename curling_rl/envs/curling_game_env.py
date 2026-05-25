@@ -20,6 +20,7 @@ from curling_rl.rewards.reward_baseline import stones_to_observation
 from curling_rl.rewards.reward_game_baseline import compute_game_baseline_reward
 from curling_rl.rewards.reward_registry import resolve_reward
 from curling_rl.robot.base import Policy
+from curling_rl.simulation.collisions import summarize_shot_collisions
 
 
 def _default_config_path() -> Path:
@@ -263,8 +264,12 @@ class CurlingGameEnv(gym.Env):
         stones_world.stones[idx].translational_velocity.y = float(vy)
         stones_world.stones[idx].angular_velocity = float(played.angular_velocity)
         self._session.simulator_set_stones(self._session.simulator_id, self._to_sim_stones(stones_world))
-        self._session.simulator_simulate_full(self._session.simulator_id, self._sheet_width)
+        collision_events = self._session.simulator_simulate_full(
+            self._session.simulator_id,
+            self._sheet_width,
+        )
         self._stones_world = self._to_world_stones(self._session.simulator_get_stones(self._session.simulator_id))
+        collision_info = summarize_shot_collisions(collision_events, moving_stone_index=idx)
 
         self._shot_num += 1
         terminated = self._shot_num >= self._max_episode_steps
@@ -312,6 +317,7 @@ class CurlingGameEnv(gym.Env):
             "active_stone_index": idx,
             "current_team": acting_team,
             "reward_components": comp,
+            **collision_info,
             **score_info,
         }
         return float(reward), terminated, info

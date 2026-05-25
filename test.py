@@ -4,7 +4,7 @@ import yaml
 from stable_baselines3 import PPO
 from curling_rl.envs import CurlingGameEnv
 from curling_rl.robot import SB3GamePolicy, DemoRobotPolicy
-from curling_rl.viz import render_ascii_sheet
+from curling_rl.viz import geometry_from_config, show_sheet_frame
 cfg_path = Path("configs/game_default.yaml")
 ppo_path = Path("artifacts/phase1_ppo_api.zip")  # 改成你的模型路径
 seed = 0
@@ -14,16 +14,16 @@ ppo = SB3GamePolicy(PPO.load(str(ppo_path)))
 demo = DemoRobotPolicy(cfg)
 # PPO 作为 learner_team=0，Demo 作为对手自动出手
 env = CurlingGameEnv(config_path=cfg_path, opponent_policy=demo, learner_team=0)
+geometry = geometry_from_config(cfg)
+
 def show(title, obs):
-    frame = render_ascii_sheet(
+    print(f"\n{title}")
+    show_sheet_frame(
         stones=obs["stones"],
-        tee=tuple(cfg["env"]["tee_position"]),
-        delivery=tuple(cfg["env"]["delivery_position"]),
-        sheet_width=float(cfg["simulator"]["sheet_width"]),
-        house_radii=tuple(cfg["env"].get("house_radii", [0.15, 0.61, 1.22, 1.83])),
-        grid_size=(61, 18),
+        geometry=geometry,
+        title=title,
+        pause_sec=0.5,
     )
-    print(f"\n{title}\n{frame}")
 try:
     obs, info = env.reset(seed=seed)
     total = float(info.get("auto_reward", 0.0))

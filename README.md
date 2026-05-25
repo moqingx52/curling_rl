@@ -165,7 +165,7 @@ python scripts/train_tee_dummy_ppo.py --config configs/train_tee_dummy.yaml
 | 步骤 | 命令 |
 |------|------|
 | 跑满一局（冒烟） | `python scripts/smoke_game_rollout.py --config configs/game_default.yaml` |
-| ASCII 冰面可视化（诊断平局/站位） | `python scripts/viz_game_ascii.py --config configs/game_default.yaml --learner tee_greedy` |
+| 图形冰面可视化（matplotlib，需 `pip install -e ".[viz]"`） | `python scripts/viz_game.py --config configs/game_default.yaml --learner tee_greedy` |
 | 基线对比（Random / TeeGreedy / API vs API） | `python scripts/eval_game_policies.py --config configs/game_default.yaml --episodes 50` |
 | Demo 简单策略 vs API | `python scripts/verify_demo_robot_game.py --config configs/game_default.yaml --episodes 20 --learner demo` |
 | **Demo vs 已训 PPO** | `python scripts/verify_demo_vs_ppo.py --ppo-model artifacts/phase1_ppo_api.zip --learner demo --episodes 30` |

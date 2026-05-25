@@ -55,7 +55,7 @@ def _min_win_rate() -> float:
     return float(os.environ.get("PPO_VS_API_MIN_WIN_RATE", "0.60"))
 
 
-def _print_final_ascii_enabled() -> bool:
+def _print_final_viz_enabled() -> bool:
     raw = os.environ.get("PPO_VS_API_PRINT_FINAL", "0").strip().lower()
     return raw in {"1", "true", "yes", "on"}
 
@@ -87,9 +87,9 @@ def _load_obs_transform(cfg: dict[str, Any]) -> tuple[Callable[[np.ndarray], np.
     return _transform, dummy
 
 
-def _print_one_final_ascii(*, cfg: dict[str, Any], learner, opponent, seed: int) -> None:
+def _save_one_final_frame(*, cfg: dict[str, Any], learner, opponent, seed: int) -> None:
     from curling_rl.envs import CurlingGameEnv
-    from curling_rl.viz import render_ascii_sheet
+    from curling_rl.viz import geometry_from_config, save_sheet_frame
 
     learner.reset(seed=seed)
     opponent.reset(seed=seed + 10000)
@@ -108,18 +108,14 @@ def _print_one_final_ascii(*, cfg: dict[str, Any], learner, opponent, seed: int)
             total_reward += float(rew)
             done = bool(term or trunc)
 
-        env_cfg = cfg["env"]
-        sim_cfg = cfg["simulator"]
-        print(
-            "\n[final_ascii] PPO learner vs API opponent\n"
-            + render_ascii_sheet(
-                stones=obs["stones"],
-                tee=(float(env_cfg["tee_position"][0]), float(env_cfg["tee_position"][1])),
-                delivery=(float(env_cfg["delivery_position"][0]), float(env_cfg["delivery_position"][1])),
-                sheet_width=float(sim_cfg["sheet_width"]),
-                house_radii=tuple(float(x) for x in env_cfg.get("house_radii", [0.15, 0.61, 1.22, 1.83])),
-            )
+        out = _REPO / "artifacts" / "viz_final_ppo_vs_api.png"
+        save_sheet_frame(
+            stones=obs["stones"],
+            geometry=geometry_from_config(cfg),
+            path=out,
+            title="PPO learner vs API opponent (final)",
         )
+        print(f"\n[final_viz] saved {out}")
         print(
             f"final_score_team0={step_info.get('score_team0', 0)} "
             f"final_score_team1={step_info.get('score_team1', 0)} "
@@ -176,8 +172,8 @@ class TestPPOvsAPILeague(unittest.TestCase):
             f"win_rate={s.win_rate:.4f} mean_return={s.mean_return:.4f}\n"
             f"scoring_reason_counts={s.scoring_reason_counts}\n"
         )
-        if _print_final_ascii_enabled():
-            _print_one_final_ascii(cfg=cfg, learner=ppo, opponent=api, seed=123)
+        if _print_final_viz_enabled():
+            _save_one_final_frame(cfg=cfg, learner=ppo, opponent=api, seed=123)
 
 
 if __name__ == "__main__":

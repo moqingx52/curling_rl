@@ -19,6 +19,9 @@ train = [
     "stable-baselines3>=2.3.0",
     "torch>=2.0",
 ]
+viz = [
+    "matplotlib>=3.7",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]

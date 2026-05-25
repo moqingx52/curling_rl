@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ASCII visualization rollout for one-end CurlingGameEnv."""
+"""Matplotlib visualization rollout for one-end CurlingGameEnv."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ os.environ.setdefault(
 
 from curling_rl.envs import CurlingGameEnv
 from curling_rl.robot import APIRulePolicy, TeeGreedyPolicy
-from curling_rl.viz import render_ascii_sheet
+from curling_rl.viz import geometry_from_config, show_sheet_frame
 
 
 def _build_learner(name: str, cfg: dict) -> TeeGreedyPolicy | None:
@@ -41,32 +41,22 @@ def _build_learner(name: str, cfg: dict) -> TeeGreedyPolicy | None:
     raise ValueError(f"Unsupported learner: {name}")
 
 
-def _print_frame(
+def _show_frame(
     *,
     title: str,
     stones: np.ndarray,
     cfg: dict,
-    grid_size: tuple[int, int],
+    pause_sec: float,
 ) -> None:
-    env_cfg = cfg["env"]
-    sim_cfg = cfg["simulator"]
-    frame = render_ascii_sheet(
-        stones=stones,
-        tee=(
-            float(env_cfg["tee_position"][0]),
-            float(env_cfg["tee_position"][1]),
-        ),
-        delivery=(
-            float(env_cfg["delivery_position"][0]),
-            float(env_cfg["delivery_position"][1]),
-        ),
-        sheet_width=float(sim_cfg["sheet_width"]),
-        house_radii=tuple(float(x) for x in env_cfg.get("house_radii", [0.15, 0.61, 1.22, 1.83])),
-        grid_size=grid_size,
-    )
+    geometry = geometry_from_config(cfg)
     print()
     print(title)
-    print(frame)
+    show_sheet_frame(
+        stones=stones,
+        geometry=geometry,
+        title=title,
+        pause_sec=pause_sec,
+    )
 
 
 def main() -> None:
@@ -75,14 +65,12 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--learner", choices=["tee_greedy", "random"], default="tee_greedy")
     parser.add_argument("--only-final", action="store_true")
-    parser.add_argument("--grid-width", type=int, default=61)
-    parser.add_argument("--grid-height", type=int, default=18)
+    parser.add_argument("--pause", type=float, default=0.5, help="Seconds between frames.")
     args = parser.parse_args()
 
     with args.config.open("r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    grid_size = (args.grid_width, args.grid_height)
     learner_policy = _build_learner(args.learner, cfg)
     opponent = APIRulePolicy(cfg)
     env = CurlingGameEnv(config_path=args.config, opponent_policy=opponent, learner_team=0)
@@ -92,14 +80,18 @@ def main() -> None:
         if learner_policy is not None:
             learner_policy.reset(seed=args.seed)
 
-        print("UTF-8 terminal recommended: team1 stone uses '×'.")
         obs, info = env.reset(seed=args.seed)
         total_reward = float(info.get("auto_reward", 0.0))
         done = bool(info.get("reset_terminal", False))
         step_info: dict[str, object] = {}
 
         if not args.only_final:
-            _print_frame(title="after reset", stones=obs["stones"], cfg=cfg, grid_size=grid_size)
+            _show_frame(
+                title="after reset",
+                stones=obs["stones"],
+                cfg=cfg,
+                pause_sec=args.pause,
+            )
 
         while not done:
             if learner_policy is None:
@@ -114,15 +106,23 @@ def main() -> None:
             if not args.only_final:
                 shot_num = int(step_info.get("shot_num", -1))
                 auto_count = len(step_info.get("auto_shots", []))
-                _print_frame(
-                    title=f"after learner shot={shot_num} auto_shots={auto_count} reward={float(reward):.3f}",
+                _show_frame(
+                    title=(
+                        f"after learner shot={shot_num} auto_shots={auto_count} "
+                        f"reward={float(reward):.3f}"
+                    ),
                     stones=obs["stones"],
                     cfg=cfg,
-                    grid_size=grid_size,
+                    pause_sec=args.pause,
                 )
 
         if args.only_final:
-            _print_frame(title="final frame", stones=obs["stones"], cfg=cfg, grid_size=grid_size)
+            _show_frame(
+                title="final frame",
+                stones=obs["stones"],
+                cfg=cfg,
+                pause_sec=args.pause,
+            )
 
         print()
         print(f"episode_return={total_reward:.4f}")
@@ -132,6 +132,12 @@ def main() -> None:
             print(f"scoring_debug={step_info.get('scoring_debug', None)}")
     finally:
         env.close()
+        try:
+            import matplotlib.pyplot as plt
+
+            plt.close("all")
+        except ImportError:
+            pass
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from gymnasium import spaces
 from curling_rl.bindings.dc_loader import DCLoaderSession, Shot, StoneCoordinate, StoneSlot
 from curling_rl.rewards.reward_baseline import baseline_reward, off_sheet_penalty, stones_to_observation
 from curling_rl.rewards.reward_registry import resolve_reward
+from curling_rl.simulation.collisions import summarize_shot_collisions
 
 
 def _default_config_path() -> Path:
@@ -288,8 +289,12 @@ class CurlingMiniEnv(gym.Env):
         stones_world.stones[idx].angular_velocity = float(played.angular_velocity)
 
         self._session.simulator_set_stones(self._session.simulator_id, self._to_sim_stones(stones_world))
-        self._session.simulator_simulate_full(self._session.simulator_id, self._sheet_width)
+        collision_events = self._session.simulator_simulate_full(
+            self._session.simulator_id,
+            self._sheet_width,
+        )
         after = self._to_world_stones(self._session.simulator_get_stones(self._session.simulator_id))
+        collision_info = summarize_shot_collisions(collision_events, moving_stone_index=idx)
         self._last_stones = after
         self._base_stones_world = self._clone_stones(after)
 
@@ -317,6 +322,7 @@ class CurlingMiniEnv(gym.Env):
             ),
             "active_stone_index": idx,
             "reward_components": comp,
+            **collision_info,
         }
         return obs, reward, terminated, truncated, info
 

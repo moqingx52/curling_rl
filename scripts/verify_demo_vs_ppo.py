@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluate DemoRobotPolicy vs Phase-1 PPO with optional ASCII sheet visualization."""
+"""Evaluate DemoRobotPolicy vs Phase-1 PPO with optional matplotlib sheet visualization."""
 
 from __future__ import annotations
 
@@ -81,7 +81,6 @@ def main() -> None:
         learner, opponent = ppo_policy, demo_policy
         label = "PPO (learner) vs demo (opponent)"
 
-    grid_size = (args.grid_width, args.grid_height)
     try:
         summary = run_match_evaluation(
             config_path=args.config,
@@ -95,7 +94,7 @@ def main() -> None:
             viz=args.viz,
             only_final=args.only_final,
             viz_episode=args.viz_episode,
-            grid_size=grid_size,
+            pause_sec=args.pause,
         )
     except ValueError as e:
         print(str(e), file=sys.stderr)
